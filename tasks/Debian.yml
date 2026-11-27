@@ -5,6 +5,8 @@
       - ca-certificates
       - curl
       - apt-transport-https
+      # deb822_repository needs python3-debian on the managed host
+      - python3-debian
     install_recommends: true
     update_cache: true
     state: present
@@ -35,31 +37,24 @@
 #   debug:
 #     var: apt_architecture
 
-- name: Add docker repository (Debian <= 12)
-  when: ansible_facts['distribution_major_version'] | int <= 12
-  block:
-    - name: Create /etc/apt/keyrings directory with correct permissions
-      ansible.builtin.file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: '0755'
+# Earlier versions of this role wrote the repository as a one-line
+# sources.list.d/docker.list, and older ones also put the key into
+# trusted.gpg.d, where apt trusts it for every repository. Left next to
+# docker.sources the list file would define the same repository twice, so
+# remove both. The current key lives in /etc/apt/keyrings/docker.asc, which is
+# also where deb822_repository stores it.
+- name: Remove the legacy docker repository files
+  ansible.builtin.file:
+    path: "{{ docker_legacy_file }}"
+    state: absent
+  loop_control:
+    loop_var: docker_legacy_file
+  loop:
+    - /etc/apt/sources.list.d/docker.list
+    - /etc/apt/trusted.gpg.d/docker.gpg
+    - /etc/apt/trusted.gpg.d/docker.gpg~
 
-    - name: Download Docker GPG key
-      ansible.builtin.get_url:
-        url: https://download.docker.com/linux/debian/gpg
-        dest: /etc/apt/keyrings/docker.asc
-        mode: '0644'
-
-    - name: Add docker repository
-      ansible.builtin.apt_repository:
-        repo: >
-          deb [arch={{ apt_architecture }} signed-by=/etc/apt/keyrings/docker.asc]
-          https://download.docker.com/linux/debian
-          {{ ansible_facts['distribution_release'] }} stable
-        state: present
-        filename: docker
-
-- name: Add Docker repository (Debian > 12)
+- name: Add docker repository
   ansible.builtin.deb822_repository:
     name: docker
     types: deb
@@ -70,7 +65,6 @@
     signed_by: https://download.docker.com/linux/debian/gpg
     state: present
     enabled: true
-  when: ansible_facts['distribution_major_version'] | int > 12
 
 - name: Install docker packages
   ansible.builtin.apt:
